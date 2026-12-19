@@ -7,6 +7,13 @@ from z3 import Optimize
 from src.utils import read_input
 
 
+import os
+
+os.remove('out.txt')
+show = True
+f = open('out.txt', 'a')
+
+
 def process_input(data):
     manual = []
 
@@ -38,6 +45,12 @@ def process_input(data):
 def get_minimum_presses_for_lights(buttons, goal, get_all_possibilities=False):
     min_presses = None
     result = [] if get_all_possibilities else None
+    # opposite = ['.' if val == '#' else '#' for val in goal]
+    options = [goal]
+    if '.' not in goal:
+        options.append(['#'] * len(goal))
+    if '#' not in goal:
+        options.append(['.'] * len(goal))
 
     # it only makes sense to push each button
     # a maximum of one time. use binary
@@ -62,7 +75,10 @@ def get_minimum_presses_for_lights(buttons, goal, get_all_possibilities=False):
             for light in buttons[i]:
                 lights[light] = '.' if lights[light] == '#' else '#'
 
-        if lights == goal:
+        if show:
+            f.write(f'buttons {binary} lights {lights} options {options}')
+            f.write('\n')
+        if lights in options:
             min_presses = press_count
             if get_all_possibilities:
                 result.append(binary)
@@ -121,6 +137,10 @@ def part_a_z3(manual):
 def get_parity(remaining):
     basic = ['.' if val % 2 == 0 else '#' for val in remaining]
     offset = 1
+    if len(set(remaining)) == 1 and '#' not in basic:
+        offset *= 2
+        return basic, offset
+
     while '#' not in basic:
         offset *= 2
         remaining = [val / 2 for val in remaining]
@@ -148,6 +168,10 @@ def get_allowed_buttons(remaining, buttons):
 
 
 def try_possibility(remaining, possibility, buttons, offset, visited):
+    offset = get_adjusted_offset(remaining, possibility, buttons, offset)
+    if show:
+        f.write(f'adjusted offset {offset}')
+        f.write(f'\n')
     distance = possibility.count('1') * offset
     for i, press in enumerate(possibility):
         if press == '0':
@@ -159,74 +183,75 @@ def try_possibility(remaining, possibility, buttons, offset, visited):
         visited[stringified] += offset
         for button in buttons[i]:
             if remaining[button] < offset:
-                return False, None, None, visited
+                return False, None, None, visited, offset
             remaining[button] -= offset
-    return True, remaining, distance, visited
+    return True, remaining, distance, visited, offset
 
 
-def print_visited(visited):
-    things = [0] * 12
-    for buttons, count in visited.items():
-        for counter in buttons.split(','):
-            things[int(counter)] += count
-    print(things)
-    return things[5] == 0 and things[9] == 0
-    # for i, count in enumerate(things):
-    # print(f'button_{i} = {count}')
+def get_adjusted_offset(remaining, possibility, buttons, offset):
+    if len(set(remaining)) != 1:
+        return offset
+
+    counts = {}
+    max_presses = 0
+    for i, press in enumerate(possibility):
+        if press == '0':
+            continue
+
+        for button in buttons[i]:
+            if button not in counts:
+                counts[button] = 0
+            counts[button] += 1
+
+            if counts[button] > max_presses:
+                max_presses = counts[button]
+
+    # print(remaining, max_presses)
+    return remaining[0] // max_presses
 
 
-def print_button_presses(visited, buttons):
-    print('printing buttons', buttons)
-    things = []
-    for button in buttons:
-        stringified = ','.join([str(val) for val in button])
-        if stringified in visited:
-            things.append(visited[stringified])
-        else:
-            things.append(0)
-    print('button presses', things)
-
-
-def get_presses(remaining, buttons, goals, original_buttons, distance=0, parities={}, visited={}):
-    print('-'*10)
-    stringified = ','.join([str(left) for left in remaining])
-    print('remaining', remaining)
-    print('buttons', buttons)
-    show = print_button_presses(visited, original_buttons)
-    # print_visited(visited)
+def get_presses(remaining, buttons, goals, original_buttons, distance=0, parities={}, possibilities_cache={}, visited={}, path=[], offsets=[]):
+    if show:
+        f.write('-'*10)
+        f.write('\n')
+        f.write(f'{path} {offsets} {remaining}')
+        f.write('\n')
+    stringified_remaining = ','.join([str(left) for left in remaining])
 
     values = set(remaining)
     if len(values) == 1 and 0 in values:
         return True, remaining, distance, parities, visited
 
-    if stringified in parities:
-        basic, offset = parities[stringified]
-    else:
+    if stringified_remaining not in parities:
         basic, offset = get_parity(remaining)
-        parities[stringified] = (basic, offset)
+        parities[stringified_remaining] = (basic, offset)
+    basic, offset = parities[stringified_remaining]
 
     allowed_buttons = get_allowed_buttons(remaining, buttons)
     if not allowed_buttons:
-        if show:
-            print('PANIC1')
-        print('no buttons')
         return False, None, None, parities, visited
 
-    possibilities, _ = get_minimum_presses_for_lights(
-        allowed_buttons, basic, get_all_possibilities=True)
-    print('possibilities', possibilities)
+    stringified_buttons_and_basic = f'{allowed_buttons};{basic}'
+    if stringified_buttons_and_basic not in possibilities_cache:
+        possibilities, _ = get_minimum_presses_for_lights(
+            allowed_buttons, basic, get_all_possibilities=True)
+        possibilities_cache[stringified_buttons_and_basic] = possibilities
+    possibilities = possibilities_cache[stringified_buttons_and_basic]
 
+    if show:
+        f.write(f'{possibilities} {allowed_buttons}')
+        f.write('\n')
     counts = []
     for possibility in sorted(possibilities, key=lambda p: p.count('1'), reverse=True):
-        print('trying possibility', possibility)
-        possible, left, presses, curr_visited = try_possibility(
+        possible, left, presses, curr_visited, curr_offset = try_possibility(
             copy(remaining), possibility, allowed_buttons, offset, copy(visited))
+        # print(possibility, possible)
         if not possible:
-            print('ignoring')
             continue
 
         acceptable, modified_remaining, modified_count, parities, curr_visited = get_presses(
-            left, allowed_buttons, goals, original_buttons, distance + presses, parities, curr_visited)
+            left, allowed_buttons, goals, original_buttons, distance + presses,
+            parities, possibilities_cache, curr_visited, path + [possibility], offsets+[curr_offset])
 
         if acceptable:
             counts.append(
@@ -237,48 +262,50 @@ def get_presses(remaining, buttons, goals, original_buttons, distance=0, paritie
             counts, key=lambda c: c[0])[0]
         return True, remaining, distance, parities, visited
 
-    print('no possibilities worked')
-    if show:
-        print('PANIC2')
-    show = print_button_presses(visited, original_buttons)
-    if show:
-        print('PANIC3')
     return False, None, None, parities, visited
 
 
 def part_b(manual, results):
     total = 0
     parities = {}
-    # [1,3,4,5,6,8], [0,1,5,6,8,9], [8,9], [1,2,3,4,6,7], [1,2,3,4,5,6,7,8], [4], [5,6,9], [0,2,3,4,5,6,7],
-    # [0,2,3,4,5,7,8,9], [0,1,3,4,7,9], [0,2,4,5], [1,2,3,5,7,9]]
-    # button_0 = 12
-    # button_1 = 17
-    # button_2 = 5
-    # button_3 = 23
-    # button_4 = 15
-    # button_5 = 0
-    # button_6 = 10
-    # button_7 = 2
-    # button_8 = 17
-    # button_9 = 0
-    # button_10 = 6
-    # button_11 = 10
-    indices = [105, 120, 128, 131, 137, 166]
-    for i, config in enumerate(manual[105:106]):
-        print(config['buttons'])
-        # if i not in indices:
-        # continue
-        print('processing', i)
+    # mismatch 71 / 178 73 75
+    # mismatch 120 / 178 45 46
+    # mismatch 134 / 178 48 52
+    # mismatch 166 / 178 44 45
+    # mismatch = []
+    # mismatch = [120, 134, 166]
+    # no answer 47 / 178
+    # no answer 128 / 178
+    # no answer 131 / 178
+    # no answer 145 / 178
+    # no answer 148 / 178
+    # no_answer = []
+    # no_answer = [47, 128, 131, 145, 148]
+    indices = [120]
+    for i, config in enumerate(manual):
+        if i not in indices:
+            continue
+        if show:
+            f.write('-'*10)
+            f.write('\n')
+            f.write(f'{i}/{len(manual)}')
+            f.write('\n')
+        print('-'*10)
+        print(i, '/', len(manual))
+        if show:
+            f.write(f'buttons: {config['buttons']}')
+            f.write('\n')
+            f.write(f'goals: {config['joltages']}')
+            f.write('\n')
         goals = config['joltages']
         buttons = config['buttons']
         good, _, count, parities, _ = get_presses(
             goals, buttons, goals, copy(buttons), parities=parities)
-        if not good:
-            print('bad')
-        elif count != results[105]:
-            print('mismatch', results[105], count)
-        if count:
-            print('good')
+        if not good or not count:
+            print('no answer', i, '/', len(manual), results[i])
+        elif results[i] != count:
+            print('mismatch', i, '/', len(manual), results[i], count)
+        else:
             total += count
         # print(i, count)
     return total
@@ -287,6 +314,8 @@ def part_b(manual, results):
 def part_b_z3(manual):
     total = 0
     results = []
+    mismatch = [120, 134, 166]
+    no_answer = [47, 128, 131, 145, 148]
     for index, config in enumerate(manual):
         opt = Optimize()
 
@@ -318,8 +347,10 @@ def part_b_z3(manual):
         if opt.check():
             model = opt.model()
             sum_expr = sum([model[button] for button in buttons])
-            # if index == 105:
-            # print(model)
+            # if index in mismatch or index in no_answer:
+            #     print('-'*10)
+            #     print(index)
+            #     print(model)
             count = model.evaluate(sum_expr).as_long()
             total += count
             # print(index, count)
@@ -330,9 +361,9 @@ def part_b_z3(manual):
 def main():
     manual = process_input(read_input())
     results = part_b_z3(manual)[1]
-    print('part a (z3):', part_a_z3(manual))
-    print('part b (z3):', part_b_z3(manual))
-    print('part a:', part_a(manual))
+    # print('part a (z3):', part_a_z3(manual))
+    # print('part b (z3):', part_b_z3(manual)[0])
+    # print('part a:', part_a(manual))
     print('part b:', part_b(manual, results))
 
 
